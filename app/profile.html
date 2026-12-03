@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My profile · Open Job Search Agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: top bar → section tabs → one editor at a time. Same palette as the dashboard and Studio. */
+:root{--bg:#fff4f8;--surface:#fff;--fg:#2a1621;--muted:#7a5868;--line:#f6d5e4;--accent:#d63384;--accent-soft:#fde2ef;--ok:#17794a;--ok-soft:#e2f4ea;--warn:#9a5b00;--warn-soft:#fbf0dc;
+  --display:"Bricolage Grotesque",system-ui,sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#1a0f15;--surface:#25151e;--fg:#fbe9f2;--muted:#cfa3b8;--line:#47283a;--accent:#ff7eb6;--accent-soft:#4a1d35;--ok:#5fd09a;--ok-soft:#163327;--warn:#f0b558;--warn-soft:#3a2c14;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#1a0f15;--surface:#25151e;--fg:#fbe9f2;--muted:#cfa3b8;--line:#47283a;--accent:#ff7eb6;--accent-soft:#4a1d35;--ok:#5fd09a;--ok-soft:#163327;--warn:#f0b558;--warn-soft:#3a2c14;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14.5px/1.5 var(--body)}
+button,input,textarea,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.top{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 20px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.top a.back{color:var(--muted);text-decoration:none}
+.top h1{font:700 20px var(--display);margin:0;flex:1}
+.wrap{max-width:980px;margin:0 auto;padding:18px 20px 60px;display:flex;flex-direction:column;gap:14px}
+.seg{display:flex;flex-wrap:wrap;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{border:0;background:none;padding:6px 12px;border-radius:7px;cursor:pointer;font-weight:600;color:var(--muted)}
+.seg button[aria-selected="true"]{background:var(--accent);color:#fff}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.card h2{font:700 17px var(--display);margin:0}
+.muted{color:var(--muted);font-size:13.5px;margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}
+.field{display:flex;flex-direction:column;gap:3px}
+.field span{font:500 11.5px var(--mono);letter-spacing:.04em;color:var(--muted)}
+.field small{color:var(--muted);font-size:12px}
+input[type=text],textarea,select{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px}
+textarea.big{min-height:520px;font:13px/1.5 var(--mono)}
+textarea.mid{min-height:220px}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:7px 12px;cursor:pointer;font-weight:500;text-decoration:none;display:inline-flex;gap:6px;align-items:center}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn[disabled]{opacity:.5;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.status{font-size:13px;color:var(--muted)}
+.prop{border:1px dashed var(--accent);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.prop label{display:flex;gap:8px;align-items:flex-start}
+.prop ul{margin:2px 0 0 26px;padding:0;font-size:13.5px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="top"><a class="back" href="/">← Jobs</a><h1>My profile &amp; resume</h1><span class="status" id="saved"></span></div>
+<main class="wrap">
+  <p class="muted">Every tailored resume, cover letter, form answer and fit check reads these files. Change something here once and every new application uses it. Answers you already drafted for a job stay as they are until you redraft them.</p>
+  <div class="seg" role="tablist" id="tabs">
+    <button role="tab" data-t="basics" aria-selected="true">Basics &amp; form answers</button>
+    <button role="tab" data-t="import" aria-selected="false">Update my resume</button>
+    <button role="tab" data-t="candidate.md" aria-selected="false">What I want</button>
+    <button role="tab" data-t="facts.md" aria-selected="false">Fact bank</button>
+    <button role="tab" data-t="voice.md" aria-selected="false">My voice</button>
+    <button role="tab" data-t="watchlist.md" aria-selected="false">Watchlist</button>
+    <button role="tab" data-t="resume.json" aria-selected="false">Resume source (advanced)</button>
+  </div>
+  <div id="pane"></div>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.add("show"); clearTimeout(toast.h); toast.h=setTimeout(()=>t.classList.remove("show"),2000); }
+let FILES = {}, RESUMES = [], tab = "basics";
+const ABOUT = {
+  "candidate.md": "Who you are, what roles you want, where, and your work-authorization rules. The scout and the fit check read this.",
+  "facts.md": "True facts that aren't on your resume yet: numbers, stories, awards, what you did on each project. The AI may use anything here, so keep it true.",
+  "voice.md": "How you write. Cover letters and essay answers copy this tone.",
+  "watchlist.md": "Companies and job sources the scout checks.",
+  "resume.json": "Every line from all of your resumes. Tailored resumes only pick and reorder these lines. Edit carefully: it must stay valid JSON."
+};
+const LABELS = {first_name:"First name", last_name:"Last name", preferred_name:"Preferred name", email:"Email", phone:"Phone", city:"City", location:"Location", state:"State",
+  linkedin:"LinkedIn", portfolio:"Portfolio", website:"Website", github:"GitHub", school:"School", degree:"Degree", major:"Major", graduation:"Graduation", graduation_year:"Graduation year",
+  graduation_month:"Graduation month", gpa:"GPA", transcript:"Transcript file (path from the repo root)", authorized_to_work_us:"Authorized to work in the US",
+  require_sponsorship:"Sponsorship (combined question)", require_sponsorship_future:"Sponsorship in the future", require_sponsorship_now:"Sponsorship now / to start",
+  how_heard:"How you heard (default)", willing_to_relocate:"Willing to relocate", can_work_onsite:"Can work on site", over_18:"Over 18", worked_here_before:"Worked here before",
+  pronouns:"Pronouns", salary_expectation:"Salary expectation", eeo:"EEO questions", country:"Country", preferred_office:"Preferred office"};
+
+(async function boot(){
+  try {
+    const r = await fetch("/api/profile").then(r => r.json());
+    FILES = r.files; RESUMES = r.resumes || [];
+  } catch(e){ $("#pane").innerHTML = `<div class="card">Start the dashboard with <code>./run.sh</code> to edit your profile.</div>`; return; }
+  draw();
+})();
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { tab = b.dataset.t; document.querySelectorAll("#tabs button").forEach(x => x.setAttribute("aria-selected", x === b)); draw(); });
+
+async function saveFile(name, content){
+  $("#saved").textContent = "Saving…";
+  const r = await fetch("/api/profile/save", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({file:name, content})}).then(r => r.json()).catch(() => ({error:"Is the server running?"}));
+  if (r.error){ $("#saved").textContent = ""; toast(r.error); return false; }
+  FILES[name] = content; $("#saved").textContent = `Saved ${name} · ${new Date().toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})}`; return true;
+}
+
+function draw(){
+  const pane = $("#pane");
+  if (tab === "basics") return drawBasics(pane);
+  if (tab === "import") return drawImport(pane);
+  pane.innerHTML = `<section class="card"><h2>${esc(tab)}</h2><p class="muted">${esc(ABOUT[tab])}</p>
+    <textarea class="big" id="raw" spellcheck="${tab.endsWith(".md")}">${esc(FILES[tab])}</textarea>
+    <div class="row"><button class="btn primary" id="saveRaw">Save</button><span class="status">Saves to profile/${esc(tab)}</span></div></section>`;
+  $("#saveRaw").onclick = async () => { if (await saveFile(tab, $("#raw").value)) toast("Saved"); };
+}
+
+function drawBasics(pane){
+  let A; try { A = JSON.parse(FILES["answers.json"] || "{}"); } catch(e){ A = {}; }
+  const keys = Object.keys(A).filter(k => !k.startsWith("_"));
+  const notes = Object.keys(A).filter(k => k.startsWith("_")).map(k => A[k]);
+  pane.innerHTML = `<section class="card"><h2>What forms ask again and again</h2>
+    <p class="muted">The form filler types these into applications, and the AI uses them when it drafts answers. Blank fields are left for you to answer on each form.</p>
+    ${notes.map(n => `<p class="muted">• ${esc(n)}</p>`).join("")}
+    <div class="grid">${keys.map(k => `<label class="field"><span>${esc(LABELS[k] || k)}</span><input type="text" data-k="${esc(k)}" value="${esc(A[k])}"></label>`).join("")}</div>
+    <div class="row"><input type="text" id="newKey" placeholder="Add a field, e.g. portfolio_password" style="max-width:280px"><button class="btn" id="addKey">Add field</button></div></section>`;
+  let t;
+  pane.querySelectorAll("[data-k]").forEach(el => el.oninput = () => { A[el.dataset.k] = el.value; clearTimeout(t); t = setTimeout(() => saveFile("answers.json", JSON.stringify(A, null, 1)), 600); });
+  $("#addKey").onclick = async () => { const k = $("#newKey").value.trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_"); if (!k || k in A) return; A[k] = ""; await saveFile("answers.json", JSON.stringify(A, null, 1)); draw(); };
+}
+
+let IMPORT = {text:"", file:"", proposal:null};
+function drawImport(pane){
+  const P = IMPORT.proposal;
+  pane.innerHTML = `<section class="card"><h2>Add a new version of your resume</h2>
+    <p class="muted">Pick a .docx, .pdf or .txt resume. It's saved in <code>resumes/original/</code> with a text copy in <code>resumes/text/</code>. Then the AI compares it with your resume source and lists what's new. You choose what to add.</p>
+    <div class="row"><input type="file" id="file" accept=".docx,.pdf,.txt"><button class="btn primary" id="up">Import</button><span class="status" id="upMsg"></span></div>
+    <p class="muted">Already in your library (${RESUMES.length}): ${RESUMES.map(esc).join(" · ") || "none"}</p></section>
+    ${IMPORT.text ? `<section class="card"><h2>${esc(IMPORT.file)}</h2><textarea class="mid" id="itext">${esc(IMPORT.text)}</textarea>
+      <div class="row"><button class="btn primary" id="compare">✦ Find what's new vs. my resume source</button><span class="status" id="cmpMsg"></span></div></section>` : ""}
+    ${P ? `<section class="card"><h2>What's new</h2><p class="muted">${esc(P.summary || "")}</p>
+      ${(P.experience||[]).map((e,i) => `<div class="prop"><label><input type="checkbox" data-pe="${i}" checked> <b>${esc(e.title)}</b> · ${esc(e.dates)} <span class="muted">${existing(e.id) ? "(replaces the current entry)" : "(new)"}</span></label><ul>${(e.bullets||[]).map(b=>`<li>${esc(b)}</li>`).join("")}</ul></div>`).join("")}
+      ${(P.projects||[]).map((p,i) => `<div class="prop"><label><input type="checkbox" data-pp="${i}" checked> <b>${esc(p.name)}</b> · ${esc(p.year)} <span class="muted">${existingP(p.id) ? "(replaces the current text)" : "(new)"}</span></label><ul><li>${esc(p.text)}</li></ul></div>`).join("")}
+      ${(P.skills||[]).length ? `<div class="prop"><label><input type="checkbox" id="pskills" checked> <b>New skills:</b> ${esc(P.skills.join(", "))}</label></div>` : ""}
+      ${(P.education_lines||[]).length ? `<div class="prop"><label><input type="checkbox" id="pedu" checked> <b>Education lines:</b></label><ul>${P.education_lines.map(l=>`<li>${esc(l)}</li>`).join("")}</ul></div>` : ""}
+      ${!(P.experience||[]).length && !(P.projects||[]).length && !(P.skills||[]).length && !(P.education_lines||[]).length ? `<p>Nothing new: your resume source already has everything in this file.</p>` : `<div class="row"><button class="btn primary" id="applyP">Add the ticked items to my resume source</button></div>`}
+    </section>` : ""}`;
+  $("#up").onclick = importFile;
+  const c = $("#compare"); if (c) c.onclick = compare;
+  const a = $("#applyP"); if (a) a.onclick = applyProposal;
+}
+function source(){ try { return JSON.parse(FILES["resume.json"]); } catch(e){ return null; } }
+const existing = id => (source()?.experience || []).some(e => e.id === id);
+const existingP = id => (source()?.projects || []).some(p => p.id === id);
+async function importFile(){
+  const f = $("#file").files[0]; if (!f) return toast("Choose a file first");
+  $("#upMsg").textContent = "Importing…";
+  const data = await new Promise(res => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.readAsDataURL(f); });
+  const r = await fetch("/api/profile/import-resume", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({name: f.name, data})}).then(r => r.json()).catch(() => ({error:"Is the server running?"}));
+  if (r.error){ $("#upMsg").textContent = r.error; return; }
+  IMPORT = {text: r.text, file: r.file, proposal: null}; if (!RESUMES.includes(r.file)) RESUMES.push(r.file);
+  drawImport($("#pane")); toast("Imported");
+}
+async function compare(){
+  $("#compare").disabled = true; $("#cmpMsg").textContent = "Reading both… (about a minute)";
+  const r = await fetch("/api/profile/merge-resume", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({text: $("#itext").value})}).then(r => r.json()).catch(() => ({error:"Is the server running?"}));
+  if (r.error){ $("#cmpMsg").textContent = r.error; $("#compare").disabled = false; return; }
+  IMPORT.text = $("#itext").value; IMPORT.proposal = r.proposal; drawImport($("#pane"));
+}
+async function applyProposal(){
+  const src = source(); if (!src) return toast("Your resume source isn't valid JSON. Fix it in the advanced tab first.");
+  const P = IMPORT.proposal; let n = 0;
+  document.querySelectorAll("[data-pe]:checked").forEach(el => { const e = P.experience[+el.dataset.pe]; const i = src.experience.findIndex(x => x.id === e.id);
+    if (i >= 0) src.experience[i] = {...src.experience[i], ...e}; else src.experience.unshift(e); n++; });
+  document.querySelectorAll("[data-pp]:checked").forEach(el => { const p = P.projects[+el.dataset.pp]; const i = src.projects.findIndex(x => x.id === p.id);
+    if (i >= 0) src.projects[i] = {...src.projects[i], ...p}; else src.projects.unshift({tracks:{product:2,frontend:2,creative:2,visual:1}, ...p}); n++; });
+  if ($("#pskills")?.checked){
+    // Skills are kept per track ({product:[…], frontend:[…], …}); a new skill goes at the end of every track's list.
+    if (Array.isArray(src.skills)){ const have = new Set(src.skills.map(s => String(s).toLowerCase())); P.skills.forEach(s => { if (!have.has(s.toLowerCase())) src.skills.push(s); }); }
+    else Object.keys(src.skills).forEach(t => { const have = new Set(src.skills[t].map(s => String(s).toLowerCase())); P.skills.forEach(s => { if (!have.has(s.toLowerCase())) src.skills[t].push(s); }); });
+    n++; }
+  if ($("#pedu")?.checked){ P.education_lines.forEach(l => src.education.lines.push({text:l, tracks:["*"]})); n++; }
+  if (await saveFile("resume.json", JSON.stringify(src, null, 1))){ toast(`Added ${n} item${n===1?"":"s"}`); IMPORT.proposal = null; drawImport($("#pane")); }
+}
+</script>
+</body>
+</html>

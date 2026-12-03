@@ -31,8 +31,10 @@ Job boards don't answer these questions, and most auto-apply bots send the same 
 | **AI fit check** | Claude reads the real job description and rates the fit 1–5, with red flags like "clearance required", "not really the role you want" or "deadline in 7 days". Word matching alone is noisy; reading the description catches what titles hide. |
 | **Tailor** | Builds a one-page resume for each job by picking and ordering lines from one source-of-truth file. It never invents experience. |
 | **Studio** | The resume and cover letter side by side with an AI chat: "lead with the skills this posting asks for", "write my cover letter", "shorter and warmer". You can also type straight onto the page. |
-| **Apply** | Opens the company's form in Chrome, uploads the tailored PDFs and fills the standard questions. It knows how Greenhouse, Lever, Ashby, Workday and SmartRecruiters forms behave. **It stops before Submit.** When you submit and the site confirms it, the job is marked Applied and the confirmation screenshot is saved. |
-| **Track** | Pipeline from Saved to Applied to Interviewing to Offer, plus Rejected and Closed. Reads your Gmail (read-only) to move jobs when a rejection or interview invite arrives. Every move can be undone. |
+| **Form answers** | Reads the application's real questions (Greenhouse, Ashby and Lever directly; any other form from its page text) and drafts answers from your profile. Sponsorship follows `answers.json`, demographic questions stay yours, and missing facts become `[brackets]` flagged for you. The form filler types the answers you reviewed. |
+| **Deadlines and chance** | Each job has a deadline and a High/Medium/Low chance from fit, the AI check, H-1B history, freshness and deadline. An **Apply soon** list shows deadlines within 14 days and strong jobs that just opened. |
+| **Apply** | Opens the company's form in Chrome, uploads the tailored PDFs and fills the standard questions at a human pace, then reads every field back. It knows how Greenhouse, Lever, Ashby, Workday and SmartRecruiters forms behave. **It stops before Submit.** Before opening a form it warns you about duplicates (same company and title), companies on your skip list, and employer application limits it recorded earlier. Captchas, sign-ins and questions only you can answer land in a **Needs you** list. When you submit and the site confirms it, the job is marked Applied and the confirmation screenshot is saved. |
+| **Track** | Pipeline from Saved to Applied to Interviewing to Offer, plus Rejected and Closed. Reads your Gmail (read-only) to move jobs when a rejection or interview invite arrives. Every move can be undone. A daily digest (`scripts/digest.py`) sums up what changed and sends a Mac notification when a deadline is close. |
 
 ![Job panel with the AI fit check, the email update and the tailored resume](docs/job-panel.png)
 
@@ -64,14 +66,16 @@ profile/            who the candidate is (sample data: replace with yours)
 app/
   server.py         local server (127.0.0.1 only): jobs, tracker, AI, form filler, Gmail
   index.html        dashboard (vanilla JS, no build step)
-  studio.html       resume and cover letter editor with AI chat
+  studio.html       resume, cover letter and form-answer editor with AI chat
+  profile.html      edit your profile files in the browser; import a new resume and pick what to add
   tailor.js         picks the best resume lines for a job
-  ai.py             Claude prompts: Studio chat and fit check (via `claude -p`)
+  ai.py             Claude prompts: Studio chat, form answers, resume import and fit check (via `claude -p`)
 scripts/
   fetch_jobs.py     queries the 10M-posting database with DuckDB, filters and scores
   h1b_lookup.py     H-1B filing history per employer (only if you need sponsorship)
   autofill.py       Playwright form filler with per-site know-how (never submits)
   inbox.py          Gmail reader (IMAP, read-only) that classifies replies
+  digest.py         daily digest of what changed, with macOS notifications
 SCOUT.md            instructions for a daily Claude Code "scout" run that verifies jobs by hand
 ```
 
@@ -91,7 +95,7 @@ python3 -m venv .venv && .venv/bin/pip install duckdb playwright
 To make it yours:
 
 1. Pick a setup from [`profile/examples/`](profile/examples/) (or write your own) and paste its `"search"` block into `profile/settings.json`, along with your name and email.
-2. Put your real experience, projects and skills in `profile/resume.json`, tagged with the same role keys as your tracks. Fill in `candidate.md`, `voice.md`, `facts.md` and `answers.json`.
+2. Put your real experience, projects and skills in `profile/resume.json` (or open **My profile & resume** in the dashboard and import your resume file), tagged with the same role keys as your tracks. Fill in `candidate.md`, `voice.md`, `facts.md` and `answers.json`.
 3. Run `./run.sh --refresh` to pull jobs for your search.
 
 Try the form filler on a posting without sending anything:

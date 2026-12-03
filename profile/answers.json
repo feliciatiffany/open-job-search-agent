@@ -21,6 +21,9 @@
  "gpa": "3.8",
  "authorized_to_work_us": "Yes",
  "require_sponsorship": "Yes",
+ "require_sponsorship_future": "Yes",
+ "require_sponsorship_now": "",
+ "_sponsorship_note": "Forms ask three ways. 'require_sponsorship' answers a combined question (any future need = Yes). 'require_sponsorship_future' answers 'now or in the future' / 'in the future'. 'require_sponsorship_now' answers 'to start' / 'currently': left blank so you answer it yourself (it depends on whether you'd start on OPT).",
  "how_heard": "Company website",
  "willing_to_relocate": "Yes",
  "can_work_onsite": "Yes",
@@ -30,5 +33,7 @@
  "salary_expectation": "",
  "eeo": "Decline to self-identify",
  "country": "United States",
- "preferred_office": "New York"
+ "preferred_office": "New York",
+ "transcript": "",
+ "_transcript_note": "Path (from the repo root) to your REAL transcript PDF, e.g. resumes/original/transcript.pdf. Only this file is ever uploaded as a transcript; blank = you upload it yourself."
 }
