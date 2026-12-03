@@ -37,6 +37,8 @@ Then run these searches in parallel. Favor postings from the **last 7 days**, an
 Tip: with the dashboard server running, `curl -s -XPOST 127.0.0.1:8765/api/fitcheck -H 'Content-Type: application/json' -d '{"ids":[...]}'` reads each posting's real description and flags citizenship or clearance requirements, graduation windows, deadlines and roles that aren't really what the candidate targets. Use it to triage database leads before verifying them by hand.
 - **Excluded titles:** anything matching `search.exclude_titles`, or a title that doesn't match any track.
 - Already in `seen-jobs.md` (match on company + title, or the URL): skip it silently, unless its status changed (for example, it reopened).
+- Already applied: any job in `data/tracker.json` with status applied, interview, offer or rejected, matched by job id or by company + title (the same job is often posted twice).
+- A company in `data/tracker.json` → `skipCompanies` (they asked to skip it), or one with an active employer limit in `holds` (its `until` date hasn't passed). Note held companies in the report footer instead of listing their jobs.
 - Wrong level: for `entry`, requires 3+ years or the title says Senior/Staff/Lead/Principal/Manager; for `experienced`, intern or junior roles.
 - Requires citizenship, a clearance or "US person" status the candidate doesn't have (see `profile/candidate.md`).
 - (visa) Explicitly won't sponsor. (student) Rules out OPT/F-1; "no H-1B sponsorship" alone is fine: keep it and label it OPT only.
@@ -106,6 +108,9 @@ For each verified job with **fit ≥ 8** (at most 3 per run), write `application
 
 ## 9. Commit
 `git add -A && git commit -m "Add YYYY-MM-DD job scout report" && git push`. Don't change files outside this repo.
+
+## 10. Digest
+Run `.venv/bin/python scripts/digest.py`. It writes a short digest to `data/private/digests/` only when something changed (new stages, email replies, what needs the candidate, limits ending, follow-up nudges, deadlines within 7 days, verified fit 8+ jobs), shows a macOS notification when something needs action soon (`--no-notify` to skip), and says "No change" otherwise. Mention the digest's top lines in the report summary.
 
 ## Ground rules
 - Never claim a job is live, sponsored, or recently posted unless you saw it on the employer's page. When unsure, say "not stated" or "not shown".

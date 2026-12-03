@@ -51,6 +51,20 @@ button,input,textarea{font:inherit;color:inherit}
 .paper.letter p{margin:0 0 11px}
 .paper.letter a{color:#1a3fd6}
 .paper .empty{color:#999}
+/* Form answers */
+.form{width:8.5in;max-width:100%;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.fbar{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.fbar .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.fq{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.fq .qh{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
+.fq label.ql{font-weight:600;flex:1;min-width:0}
+.fq .req{color:var(--accent)}
+.fq textarea,.fq input[type=text],.fq select,.fbar textarea,.fbar input[type=text]{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px}
+.fq textarea{min-height:46px;resize:vertical} .fq textarea.long{min-height:150px}
+.fq .opts{display:flex;flex-direction:column;gap:3px} .fq .opts label{display:flex;gap:8px;font-weight:400}
+.flag{font-size:12.5px;color:var(--warn);background:var(--warn-soft);border-radius:8px;padding:5px 9px}
+.small{font-size:12px;color:var(--muted)}
+.btn.sm{padding:3px 9px;font-size:12.5px}
 /* Chat */
 .chat{background:var(--surface);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;position:sticky;top:76px;height:calc(100vh - 100px);min-height:420px}
 .chat header{padding:12px 14px;border-bottom:1px solid var(--line)}
@@ -91,6 +105,7 @@ form.ask textarea{flex:1;resize:none;height:62px;border:1px solid var(--line);ba
   <div class="seg" role="tablist">
     <button role="tab" id="tab-resume" aria-selected="true" data-doc="resume">Resume</button>
     <button role="tab" id="tab-letter" aria-selected="false" data-doc="letter">Cover letter</button>
+    <button role="tab" id="tab-form" aria-selected="false" data-doc="form">Form answers</button>
   </div>
   <button class="btn" id="undo" disabled title="Undo last change">↶ Undo</button>
   <button class="btn" id="reset" title="Back to the auto-tailored version">Reset</button>
@@ -100,6 +115,7 @@ form.ask textarea{flex:1;resize:none;height:62px;border:1px solid var(--line);ba
   <div class="paperwrap">
     <p class="hint" id="hint">Click anywhere on the page to type your own edits. They save automatically. Or ask the AI on the right.</p>
     <article class="paper" id="paper" contenteditable="true" spellcheck="true"></article>
+    <section class="form" id="formPane" hidden></section>
   </div>
   <aside class="chat" aria-label="AI assistant">
     <header><b>Ask the AI</b><p>It knows your resumes, cover letters, voice and this job posting. It only uses true facts about you.</p></header>
@@ -114,15 +130,16 @@ form.ask textarea{flex:1;resize:none;height:62px;border:1px solid var(--line);ba
 <script>
 const params = new URLSearchParams(location.search);
 const jobId = params.get("job");
-let docTab = params.get("doc") === "letter" ? "letter" : "resume";
+let docTab = ["letter","form"].includes(params.get("doc")) ? params.get("doc") : "resume";
 if (params.get("print")) document.body.classList.add("printonly");
-let R, JOB, ST = {}, resumeDoc, letter = "", chat = [], undoStack = [];
+let R, JOB, ST = {}, resumeDoc, letter = "", chat = [], undoStack = [], form = null;
 const $ = s => document.querySelector(s);
 const esc = s => Tailor.esc(s);
 function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.add("show"); clearTimeout(toast.h); toast.h=setTimeout(()=>t.classList.remove("show"),1800); }
 
 const CHIPS = {
   resume: ["Tailor my resume to this posting", "Lead with the skills this posting asks for", "Make bullets more impact-focused (keep facts)", "Swap in my most relevant project", "Check it fits on one page"],
+  form: ["Draft the empty answers", "Make the essay answers more specific", "Shorten every long answer to under 150 words", "Which project should I use for each essay?", "Check my answers against the posting"],
   letter: ["Write my cover letter for this job", "Make it shorter (under 250 words)", "Make it warmer and more personal", "Lead with my strongest project", "Mention my community work", "Turn it into a short outreach email"]
 };
 
@@ -134,6 +151,7 @@ const CHIPS = {
   ST = st.jobs[jobId] || {};
   resumeDoc = ST.resumeDoc || Tailor.docFromPlan(R, Tailor.plan(R, JOB, ST.resumePick));
   letter = ST.coverLetter || "";
+  form = ST.form || null;
   chat = ST.chat || [];
   document.title = `Studio · ${JOB.company} · ${JOB.title}`;
   $("#jtitle").textContent = JOB.title;
@@ -150,6 +168,10 @@ function setTab(t){
 }
 function draw(){
   const p = $("#paper");
+  const isForm = docTab === "form";
+  p.hidden = isForm; $("#formPane").hidden = !isForm;
+  $("#reset").hidden = isForm; document.querySelector('[onclick="window.print()"]').hidden = isForm;
+  if (isForm){ $("#hint").textContent = "These are the questions on the real application. Edit any answer here; it saves automatically. Nothing is sent: you paste or let the form filler type them, then submit it yourself."; drawForm(); $("#undo").disabled = !undoStack.length; return; }
   p.className = "paper" + (docTab === "letter" ? " letter" : "");
   p.innerHTML = docTab === "resume" ? Tailor.renderDoc(R, resumeDoc) : Tailor.renderLetter(R, letter);
   p.style.fontSize = "";
@@ -190,8 +212,8 @@ $("#paper").addEventListener("input", () => {
 });
 $("#paper").addEventListener("blur", () => { if (docTab === "resume") fitOnePage($("#paper")); });
 
-function pushUndo(){ undoStack.push({resumeDoc: structuredClone(resumeDoc), letter}); if (undoStack.length > 30) undoStack.shift(); }
-$("#undo").onclick = () => { const s = undoStack.pop(); if (!s) return; resumeDoc = s.resumeDoc; letter = s.letter; save(); draw(); toast("Undone"); };
+function pushUndo(){ undoStack.push({resumeDoc: structuredClone(resumeDoc), letter, form: structuredClone(form)}); if (undoStack.length > 30) undoStack.shift(); }
+$("#undo").onclick = () => { const s = undoStack.pop(); if (!s) return; resumeDoc = s.resumeDoc; letter = s.letter; form = s.form; save(); draw(); toast("Undone"); };
 $("#reset").onclick = () => {
   if (!confirm(docTab === "resume" ? "Reset the resume to the auto-tailored version?" : "Clear this cover letter?")) return;
   pushUndo();
@@ -202,7 +224,7 @@ $("#reset").onclick = () => {
 async function save(){
   try {
     await fetch("/api/patch", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({id: jobId, fields: {resumeDoc, coverLetter: letter, chat: chat.slice(-40), title: JOB.title, company: JOB.company, url: JOB.url}})});
+      body: JSON.stringify({id: jobId, fields: {resumeDoc, coverLetter: letter, chat: chat.slice(-40), title: JOB.title, company: JOB.company, url: JOB.url, ...(form ? {form} : {})}})});
   } catch(e){ toast("Couldn't save. Is the server running?"); }
 }
 
@@ -216,10 +238,11 @@ async function ask(text){
   $("#q").value = ""; $("#send").disabled = true; $("#typing").hidden = false;
   try {
     const r = await fetch("/api/ai", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({jobId, message: `[She is looking at the ${docTab === "resume" ? "RESUME" : "COVER LETTER"} tab] ${text}`, resumeDoc, coverLetter: letter, history: chat.filter(m => m.role !== "err").map(m => ({role: m.role, text: m.text}))})}).then(r => r.json());
+      body: JSON.stringify({jobId, message: `[They are looking at the ${{resume:"RESUME",letter:"COVER LETTER",form:"FORM ANSWERS"}[docTab]} tab] ${text}`, resumeDoc, coverLetter: letter, form: form ? form.questions.map(q => ({id:q.id, label:q.label, type:q.type, options:q.options, required:q.required, answer:q.answer})) : null, history: chat.filter(m => m.role !== "err").map(m => ({role: m.role, text: m.text}))})}).then(r => r.json());
     if (r.error) throw new Error(r.error);
     const touched = [];
-    if (r.resumeDoc || r.coverLetter) pushUndo();
+    if (r.resumeDoc || r.coverLetter || (r.formAnswers||[]).length) pushUndo();
+    if (form && (r.formAnswers||[]).length){ let n = 0; r.formAnswers.forEach(a => { const q = form.questions.find(x => x.id === a.id); if (q){ q.answer = a.answer; q.source = "edited with the AI"; n++; } }); if (n){ touched.push(`${n} form answer${n>1?"s":""} updated`); if (docTab !== "form") setTab("form"); } }
     if (r.resumeDoc){ resumeDoc = r.resumeDoc; touched.push("resume updated"); }
     if (r.coverLetter){ letter = r.coverLetter; touched.push("cover letter updated"); }
     chat.push({role:"ai", text: r.reply || "Done.", changes: r.changes, touched: touched.join(" · ")});
@@ -232,6 +255,69 @@ async function ask(text){
   }
   $("#send").disabled = false; $("#typing").hidden = true; renderChat();
 }
+// ---------- Form answers ----------
+const answered = q => Array.isArray(q.answer) ? q.answer.length > 0 : String(q.answer ?? "").trim() !== "";
+function qInput(q){
+  const id = "fq_" + q.id, o = q.options || [];
+  if (q.type === "multi" && o.length){ const sel = Array.isArray(q.answer) ? q.answer : [];
+    return `<div class="opts">${o.map((x,k)=>`<label><input type="checkbox" data-q="${esc(q.id)}" data-opt="${k}" ${sel.includes(x)?"checked":""}> ${esc(x)}</label>`).join("")}</div>`; }
+  if ((q.type === "select" || q.type === "yesno")){ const opts = o.length ? o : ["Yes","No"];
+    return `<select id="${id}" data-q="${esc(q.id)}"><option value="">Choose…</option>${opts.map(x=>`<option ${q.answer===x?"selected":""}>${esc(x)}</option>`).join("")}</select>`; }
+  if (q.type === "file") return `<input type="text" id="${id}" data-q="${esc(q.id)}" value="${esc(q.answer||"")}" placeholder="Which file you'll upload">`;
+  if (q.type === "text") return `<input type="text" id="${id}" data-q="${esc(q.id)}" value="${esc(q.answer||"")}">`;
+  return `<textarea class="long" id="${id}" data-q="${esc(q.id)}">${esc(q.answer||"")}</textarea>`;
+}
+function drawForm(){
+  const pane = $("#formPane"), qs = form ? form.questions : [];
+  const req = qs.filter(q => q.required), done = req.filter(answered), flagged = qs.filter(q => q.flag);
+  pane.innerHTML = `<div class="fbar">
+      <b>${qs.length ? `${done.length} of ${req.length} required answered${flagged.length ? ` · ${flagged.length} need you` : ""}` : "The form hasn't been read yet"}</b>
+      <span class="small">${form ? `Read ${esc(form.readOn||"")} · ${esc(form.source||"")}` : "Read the form to pull the exact questions from the application page."}</span>
+      <div class="row"><button class="btn" id="fRead">${form ? "↻ Read the form again" : "Read the form"}</button>
+        <button class="btn primary" id="fDraft" ${qs.length ? "" : "disabled"}>✦ Draft empty answers</button>
+        <a class="btn" href="${esc(JOB.url)}" target="_blank" rel="noopener">Open the application ↗</a><span class="small" id="fMsg"></span></div>
+      <div id="fPaste" hidden><p class="small">Couldn't read this form automatically. Open the application page, select all of its text and paste it here.</p><textarea id="fPasteText" style="min-height:120px"></textarea><div class="row" style="margin-top:6px"><button class="btn" id="fPasteGo">Find the questions</button></div></div>
+    </div>
+    ${qs.map((q,i) => `<div class="fq"><div class="qh"><label class="ql" for="fq_${esc(q.id)}">${i+1}. ${esc(q.label)} ${q.required ? '<span class="req" title="Required">*</span>' : ""}</label>
+        <span><button class="btn sm" data-copy="${esc(q.id)}">Copy</button> <button class="btn sm" data-del="${esc(q.id)}">Remove</button></span></div>
+      ${q.flag ? `<div class="flag">${esc(q.flag)} <button class="btn sm" data-unflag="${esc(q.id)}">Done</button></div>` : ""}
+      ${qInput(q)}<span class="small">${esc(q.source||"")}</span></div>`).join("")}
+    <div class="fbar"><b>Add a question the form asks</b><input type="text" id="fNew" placeholder="Paste the question">
+      <div class="row"><select id="fNewType" style="width:auto"><option value="long">Long answer</option><option value="text">Short answer</option><option value="yesno">Yes / No</option><option value="file">File upload</option></select>
+      <label class="small"><input type="checkbox" id="fNewReq" checked> Required</label><button class="btn" id="fAdd">Add</button></div></div>`;
+  const find = id => form.questions.find(q => q.id === id);
+  let t; const later = () => { clearTimeout(t); t = setTimeout(save, 700); };
+  pane.querySelectorAll("textarea[data-q],input[type=text][data-q]").forEach(el => el.oninput = () => { find(el.dataset.q).answer = el.value; later(); });
+  pane.querySelectorAll("select[data-q]").forEach(el => el.onchange = () => { find(el.dataset.q).answer = el.value; save(); });
+  pane.querySelectorAll("input[type=checkbox][data-q]").forEach(el => el.onchange = () => { const q = find(el.dataset.q), o = q.options[+el.dataset.opt], s = new Set(Array.isArray(q.answer)?q.answer:[]); el.checked ? s.add(o) : s.delete(o); q.answer = q.options.filter(x => s.has(x)); save(); });
+  pane.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => { const q = find(b.dataset.copy); navigator.clipboard.writeText(Array.isArray(q.answer) ? q.answer.join("\n") : String(q.answer||"")).then(() => toast("Copied")); });
+  pane.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { if (!b.dataset.armed){ b.dataset.armed = 1; b.textContent = "Confirm"; return; } pushUndo(); form.questions = form.questions.filter(q => q.id !== b.dataset.del); save(); drawForm(); });
+  pane.querySelectorAll("[data-unflag]").forEach(b => b.onclick = () => { find(b.dataset.unflag).flag = ""; save(); drawForm(); });
+  $("#fAdd").onclick = () => { const label = $("#fNew").value.trim(); if (!label) return; form = form || {questions:[], readOn:"", source:"added by you"};
+    form.questions.push({id: Math.random().toString(36).slice(2,10), label, type: $("#fNewType").value, required: $("#fNewReq").checked, options: [], answer: "", flag: "", source: "added by you"}); save(); drawForm(); };
+  $("#fRead").onclick = () => readForm();
+  $("#fPasteGo").onclick = () => readForm($("#fPasteText").value);
+  $("#fDraft").onclick = draftForm;
+}
+async function readForm(pageText){
+  $("#fMsg").textContent = pageText ? "Finding the questions… (about a minute)" : "Reading the application form…";
+  try {
+    const r = await fetch("/api/form/read", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: jobId, pageText: pageText || ""})}).then(r => r.json());
+    if (r.needText){ $("#fMsg").textContent = ""; $("#fPaste").hidden = false; return; }
+    if (r.error) throw new Error(r.error);
+    form = r.form; drawForm(); toast(`Found ${form.questions.length} questions`);
+  } catch(e){ $("#fMsg").textContent = "Couldn't read it: " + e.message; $("#fPaste").hidden = false; }
+}
+async function draftForm(){
+  $("#fDraft").disabled = true; $("#fMsg").textContent = "Drafting answers from your profile… (30–90 seconds)";
+  await save();
+  try {
+    const r = await fetch("/api/form/draft", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: jobId})}).then(r => r.json());
+    if (r.error) throw new Error(r.error);
+    pushUndo(); form = r.form; drawForm(); toast(r.drafted ? `Drafted ${r.drafted} answers. Read each one.` : "Every question already has an answer");
+  } catch(e){ $("#fMsg").textContent = "Couldn't draft: " + e.message; $("#fDraft").disabled = false; }
+}
+
 $("#ask").addEventListener("submit", e => { e.preventDefault(); ask($("#q").value); });
 $("#q").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); ask($("#q").value); } });
 document.addEventListener("click", e => {

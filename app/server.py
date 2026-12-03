@@ -7,6 +7,10 @@ Usage: .venv/bin/python app/server.py   (or ./run.sh)
   GET  /api/state        data/tracker.json (your statuses, notes, added jobs)
   POST /api/state        save data/tracker.json
   POST /api/refresh      re-run scripts/fetch_jobs.py
+  POST /api/form/read    read a job's application questions (Greenhouse/Lever/Ashby, or Claude from the page text)
+  POST /api/form/draft   draft answers for the empty questions (Claude, on your own login)
+  GET  /api/profile      your profile files; POST /api/profile/save | import-resume | merge-resume
+  POST /api/hold, /api/hold/clear   employer application limits
   GET  /api/inbox        Gmail replies matched to jobs (data/private/inbox.json)
   POST /api/inbox/connect|scan|disconnect|dismiss   Gmail via app password in the macOS Keychain (scripts/inbox.py)
 Static files (app/, daily/, applications/, profile/resume.json, profile/settings.json) are served read-only.
@@ -170,6 +174,75 @@ def merged_jobs() -> dict:
     return base
 
 
+PROFILE = ROOT / "profile"
+PROFILE_FILES = ("candidate.md", "facts.md", "voice.md", "watchlist.md", "answers.json", "resume.json")
+FORM_TYPES = {"input_text": "text", "textarea": "long", "input_file": "file", "multi_value_single_select": "select",
+              "multi_value_multi_select": "multi", "input_hidden": None}
+
+
+def _q(label, typ, required=False, options=None, source="from the form") -> dict:
+    return {"id": __import__("uuid").uuid4().hex[:8], "label": re.sub(r"\s+", " ", label or "").strip(), "type": typ,
+            "required": bool(required), "options": options or [], "answer": "", "flag": "", "source": source}
+
+
+def read_form(url: str, page_text: str = "") -> tuple[list[dict], str]:
+    """The application's questions, from the employer's own board. Falls back to Claude reading the page text."""
+    m = re.search(r"greenhouse\.io/([^/]+)/jobs/(\d+)", url) or re.search(r"(?:^|//)(?:www\.)?([a-z0-9-]+)\.[a-z.]+/.*[?&]gh_jid=(\d+)", url)
+    if m and not page_text:
+        for b in (m.group(1), m.group(1).replace("careers", "")):
+            try:
+                d = ai._getjson(f"https://boards-api.greenhouse.io/v1/boards/{b}/jobs/{m.group(2)}?questions=true")
+            except Exception:
+                continue
+            out = []
+            for q in d.get("questions", []) + [q for c in d.get("compliance", []) or [] for q in c.get("questions", [])]:
+                f = (q.get("fields") or [{}])[0]
+                t = FORM_TYPES.get(f.get("type"), "text")
+                if t is None:
+                    continue
+                out.append(_q(q.get("label"), t, q.get("required"), [v.get("label") for ff in q.get("fields", []) for v in ff.get("values", [])]))
+            return out, "Greenhouse form"
+    m = re.search(r"jobs\.ashbyhq\.com/([^/]+)/([0-9a-f-]{36})", url)
+    if m and not page_text:
+        req = urllib.request.Request("https://jobs.ashbyhq.com/api/non-user-graphql?op=ApiJobPosting", method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+                                     data=json.dumps({"operationName": "ApiJobPosting", "variables": {"organizationHostedJobsPageName": m.group(1), "jobPostingId": m.group(2)},
+                                                      "query": "query ApiJobPosting($organizationHostedJobsPageName: String!, $jobPostingId: String!) { jobPosting(organizationHostedJobsPageName: $organizationHostedJobsPageName, jobPostingId: $jobPostingId) { applicationForm { sections { fieldEntries { ... on FormFieldEntry { isRequired field } } } } } }"}).encode())
+        try:
+            d = json.load(urllib.request.urlopen(req, timeout=20))
+            amap = {"String": "text", "LongText": "long", "Email": "text", "Phone": "text", "File": "file", "Boolean": "yesno", "ValueSelect": "select", "MultiValueSelect": "multi", "Date": "text", "Number": "text", "Location": "text"}
+            out = []
+            for sec in d["data"]["jobPosting"]["applicationForm"]["sections"]:
+                for fe in sec.get("fieldEntries", []):
+                    f = fe.get("field") or {}
+                    out.append(_q(f.get("title"), amap.get(f.get("type"), "text"), fe.get("isRequired"), [o.get("label") for o in f.get("selectableValues") or []]))
+            if out:
+                return out, "Ashby form"
+        except Exception:
+            pass
+    m = re.search(r"jobs\.lever\.co/([^/]+)/([0-9a-f-]{36})", url)
+    if m and not page_text:
+        code, html_ = _get(f"https://jobs.lever.co/{m.group(1)}/{m.group(2)}/apply")
+        if code == 200:
+            page_text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "\n", re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", html_)))
+    if not page_text:
+        code, html_ = _get(url)
+        page_text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", html_))) if code == 200 else ""
+    if len(page_text) < 200:
+        return [], ""
+    return [_q(q.get("label"), q.get("type", "text"), q.get("required"), q.get("options")) for q in ai.questions_from_text(page_text) if q.get("label")], "read by Claude from the page"
+
+
+def resume_text(path: Path) -> str:
+    if path.suffix.lower() == ".txt":
+        return path.read_text(encoding="utf-8", errors="ignore")
+    tool = ["textutil", "-convert", "txt", "-stdout", str(path)] if path.suffix.lower() == ".docx" else ["pdftotext", "-layout", str(path), "-"]
+    try:
+        return subprocess.run(tool, capture_output=True, text=True, timeout=60).stdout
+    except Exception:
+        return ""
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(ROOT), **kw)
@@ -185,6 +258,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _body(self) -> dict:
+        return json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
+
+    def _write_state(self, state: dict) -> None:
+        tmp = TRACKER.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=1, ensure_ascii=False))
+        tmp.replace(TRACKER)
 
     def do_GET(self):
         p = self.path.split("?")[0]
@@ -202,6 +283,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"connections": connections()})
         elif p == "/api/state":
             return self._json(json.loads(TRACKER.read_text()) if TRACKER.exists() else {"jobs": {}, "added": []})
+        elif p == "/api/profile":
+            files = {n: (PROFILE / n).read_text(encoding="utf-8") if (PROFILE / n).exists() else "" for n in PROFILE_FILES}
+            originals = sorted(f.name for f in (ROOT / "resumes" / "original").glob("*") if f.is_file())
+            return self._json({"files": files, "resumes": originals})
         elif not p.lstrip("/").startswith(ALLOWED_STATIC):
             return self._json({"error": "not found"}, 404)
         return super().do_GET()
@@ -222,9 +307,11 @@ class Handler(SimpleHTTPRequestHandler):
                 # Studio-owned fields (edited resume, letter, chat) always win from disk, so a dashboard save can't erase them.
                 disk = json.loads(TRACKER.read_text()) if TRACKER.exists() else {"jobs": {}}
                 for jid, dj in disk.get("jobs", {}).items():
-                    for k in ("resumeDoc", "coverLetter", "chat", "versions"):
+                    for k in ("resumeDoc", "coverLetter", "chat", "versions", "needsYou", "form"):
                         if k in dj:
                             state.setdefault("jobs", {}).setdefault(jid, {})[k] = dj[k]
+                # Employer limits are written by the form filler (/api/hold) and cleared with /api/hold/clear only.
+                state["holds"] = disk.get("holds", [])
             tmp = TRACKER.with_suffix(".tmp")
             tmp.write_text(json.dumps(state, indent=1, ensure_ascii=False))
             tmp.replace(TRACKER)
@@ -248,7 +335,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"error": "job not found"}, 404)
             try:
                 out = ai.ask(job, body.get("message", ""), body.get("resumeDoc"), body.get("coverLetter", ""),
-                             body.get("history", []), cached_posting(job))
+                             body.get("history", []), cached_posting(job), body.get("form"))
                 return self._json(out)
             except Exception as e:
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
@@ -307,14 +394,108 @@ class Handler(SimpleHTTPRequestHandler):
             with ThreadPoolExecutor(8) as ex:
                 results = list(ex.map(lambda j: (j["id"], posting_live(j["url"])), items))
             return self._json({"results": dict(results)})
+        if p in ("/api/hold", "/api/hold/clear"):  # employer application limits: {company, text, until, jobId, url}
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
+            with _state_lock:
+                state = json.loads(TRACKER.read_text()) if TRACKER.exists() else {"jobs": {}, "added": []}
+                holds = [h for h in state.get("holds", []) if h.get("company", "").lower() != str(body.get("company", "")).lower()]
+                if p == "/api/hold":
+                    holds.append({k: body.get(k) for k in ("company", "text", "until", "jobId", "url")} | {"on": __import__("datetime").date.today().isoformat()})
+                state["holds"] = holds
+                tmp = TRACKER.with_suffix(".tmp")
+                tmp.write_text(json.dumps(state, indent=1, ensure_ascii=False))
+                tmp.replace(TRACKER)
+            return self._json({"ok": True})
         if p == "/api/autofill":
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
             url = body.get("url", "")
             if not url.startswith("http"):
                 return self._json({"error": "missing url"}, 400)
-            subprocess.Popen([sys.executable, str(ROOT / "scripts" / "autofill.py"), url, "--job", body.get("id", ""), "--label", body.get("label", "")],
+            cmd = [sys.executable, str(ROOT / "scripts" / "autofill.py"), url, "--job", body.get("id", ""), "--label", body.get("label", ""),
+                   "--company", body.get("company", ""), "--title", body.get("title", "")]
+            if body.get("force"):
+                cmd.append("--force")
+            subprocess.Popen(cmd,
                              cwd=ROOT, stdout=open(DATA / "autofill.log", "w"), stderr=subprocess.STDOUT)
             return self._json({"ok": True})
+        if p == "/api/form/read":
+            body = self._body()
+            job = find_job(body.get("id", ""))
+            if not job:
+                return self._json({"error": "job not found"}, 404)
+            try:
+                qs, source = read_form(job["url"], body.get("pageText", ""))
+            except Exception as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+            if not qs:
+                return self._json({"error": "no questions found", "needText": True}, 422)
+            with _state_lock:
+                state = json.loads(TRACKER.read_text()) if TRACKER.exists() else {"jobs": {}, "added": []}
+                cur = state["jobs"].get(job["id"], {})
+                old = {q["label"].lower(): q for q in (cur.get("form") or {}).get("questions", [])}
+                merged = []
+                for q in qs:
+                    o = old.pop(q["label"].lower(), None)
+                    merged.append({**q, "id": o["id"], "answer": o.get("answer", ""), "flag": o.get("flag", "")} if o else q)
+                merged += [q for q in old.values() if q.get("source") == "added by you"]
+                form = {"questions": merged, "readOn": __import__("datetime").date.today().isoformat(), "source": source}
+                state["jobs"][job["id"]] = {**cur, "form": form, "title": job.get("title"), "company": job.get("company"), "url": job.get("url")}
+                self._write_state(state)
+            return self._json({"ok": True, "form": form})
+        if p == "/api/form/draft":
+            body = self._body()
+            job = find_job(body.get("id", ""))
+            if not job:
+                return self._json({"error": "job not found"}, 404)
+            state = json.loads(TRACKER.read_text()) if TRACKER.exists() else {"jobs": {}}
+            form = (state["jobs"].get(job["id"], {}) or {}).get("form") or {}
+            empty = [q for q in form.get("questions", []) if not q.get("answer")]
+            if not empty:
+                return self._json({"ok": True, "form": form, "drafted": 0})
+            try:
+                answers = ai.draft_form(job, [{k: q.get(k) for k in ("id", "label", "type", "options", "required")} for q in empty], cached_posting(job))
+            except Exception as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+            n = 0
+            with _state_lock:
+                state = json.loads(TRACKER.read_text())
+                form = state["jobs"][job["id"]]["form"]
+                for a in answers:
+                    q = next((q for q in form["questions"] if q["id"] == a.get("id") and not q.get("answer")), None)
+                    if q is not None:
+                        q.update(answer=a.get("answer") or "", flag=a.get("flag") or "", source="drafted by Claude")
+                        n += 1
+                self._write_state(state)
+            return self._json({"ok": True, "form": form, "drafted": n})
+        if p == "/api/profile/save":
+            body = self._body()
+            name, content = body.get("file"), body.get("content", "")
+            if name not in PROFILE_FILES:
+                return self._json({"error": "not a profile file"}, 400)
+            if name.endswith(".json"):
+                try:
+                    json.loads(content)
+                except Exception as e:
+                    return self._json({"error": f"That isn't valid JSON: {e}"}, 400)
+            (PROFILE / name).write_text(content, encoding="utf-8")
+            return self._json({"ok": True})
+        if p == "/api/profile/import-resume":
+            body = self._body()
+            name = re.sub(r"[^A-Za-z0-9 ._()&-]", "_", Path(body.get("name", "")).name)
+            if not re.search(r"\.(docx|pdf|txt)$", name, re.I):
+                return self._json({"error": "Use a .docx, .pdf or .txt file"}, 400)
+            dest = ROOT / "resumes" / "original" / name
+            dest.write_bytes(__import__("base64").b64decode(body.get("data", "")))
+            text = resume_text(dest)
+            slug = re.sub(r"[^a-z0-9]+", "-", dest.stem.lower()).strip("-")
+            (ROOT / "resumes" / "text" / f"{slug}.txt").write_text(text, encoding="utf-8")
+            return self._json({"ok": True, "file": name, "text": text})
+        if p == "/api/profile/merge-resume":
+            body = self._body()
+            try:
+                return self._json({"ok": True, "proposal": ai.merge_resume(body.get("text", ""))})
+            except Exception as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
         if p == "/api/refresh":
             if not _refresh_lock.acquire(blocking=False):
                 return self._json({"error": "a refresh is already running"}, 409)
